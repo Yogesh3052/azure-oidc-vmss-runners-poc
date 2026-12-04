@@ -18,9 +18,6 @@ jobs:
           echo "📦 Disk usage:"
           df -h
 
-      - name: 🔍 Environment variables
-        run: printenv | sort
-
       - name: 📁 List repo contents
         uses: actions/checkout@v4
       - run: |

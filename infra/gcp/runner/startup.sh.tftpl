@@ -1,0 +1,73 @@
+#!/bin/bash
+set -Eeuo pipefail
+umask 077
+
+exec > >(tee -a /var/log/github-runner-startup.log) 2>&1
+echo "Starting ephemeral runner bootstrap at $(date -Is)"
+
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl git jq tar
+
+id actions-runner >/dev/null 2>&1 || useradd --create-home --shell /bin/bash actions-runner
+install -d -o actions-runner -g actions-runner /opt/actions-runner
+cd /opt/actions-runner
+
+runner_file="actions-runner-linux-x64-${runner_version}.tar.gz"
+curl --fail --silent --show-error --location --retry 5 \
+  "https://github.com/actions/runner/releases/download/v${runner_version}/$${runner_file}" \
+  --output "$runner_file"
+echo "${runner_sha256}  $${runner_file}" | sha256sum --check
+tar -xzf "$runner_file"
+chown -R actions-runner:actions-runner /opt/actions-runner
+./bin/installdependencies.sh
+
+access_token="$(curl --fail --silent --show-error \
+  -H 'Metadata-Flavor: Google' \
+  'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' \
+  | jq -er '.access_token')"
+jit_response="$(mktemp)"
+curl --fail --silent --show-error \
+  --retry 12 --retry-all-errors --retry-delay 5 \
+  -H "Authorization: Bearer $${access_token}" \
+  "https://secretmanager.googleapis.com/v1/projects/${project_id}/secrets/${jit_secret_id}/versions/latest:access" \
+  --output "$jit_response"
+jit_config="$(jq -er '.payload.data' "$jit_response" | base64 --decode)"
+rm -f "$jit_response"
+
+install -d -o actions-runner -g actions-runner -m 700 /run/actions-runner
+printf '%s' "$jit_config" > /run/actions-runner/jit_config
+chown actions-runner:actions-runner /run/actions-runner/jit_config
+chmod 600 /run/actions-runner/jit_config
+unset jit_config access_token
+
+cat > /usr/local/sbin/run-github-jit-runner.sh <<'EOF'
+#!/bin/bash
+set -Eeuo pipefail
+jit_config="$(cat /run/actions-runner/jit_config)"
+rm -f /run/actions-runner/jit_config
+exec /opt/actions-runner/run.sh --jitconfig "$jit_config"
+EOF
+chmod 755 /usr/local/sbin/run-github-jit-runner.sh
+chown root:root /usr/local/sbin/run-github-jit-runner.sh
+
+cat > /etc/systemd/system/github-jit-runner.service <<'EOF'
+[Unit]
+Description=Ephemeral GitHub Actions JIT runner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=actions-runner
+WorkingDirectory=/opt/actions-runner
+ExecStart=/usr/local/sbin/run-github-jit-runner.sh
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now github-jit-runner.service
+
+echo "Ephemeral runner ${runner_name} started for ${github_repo} at $(date -Is)"

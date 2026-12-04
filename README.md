@@ -1,149 +1,71 @@
-# GitHub Actions Runner Setup on Azure VMSS (OIDC Authentication)
+# Ephemeral GitHub Actions runners on GCP
 
-This repository demonstrates the process of setting up and removing self-hosted GitHub Actions runners on Azure Virtual Machine Scale Sets (VMSS) using OIDC authentication.
+This repository contains an Azure VMSS runner proof of concept and a GCP workflow that creates one private, ephemeral runner for each manually dispatched deployment run. The GCP path uses GitHub OIDC Workload Identity Federation for cloud access and a GitHub App-generated JIT runner configuration; it does not use a long-lived runner registration PAT.
 
-## Table of Contents
-- [Overview](#overview)
-- [Architecture](#architecture)
-- [Prerequisites](#prerequisites)
-- [Installation Process](#installation-process)
-- [Removal Process](#removal-process)
-- [Security Features](#security-features)
-- [Resource Components](#resource-components)
-- [Usage](#usage)
-- [Key Components](#key-components)
-- [Limitations and Considerations](#limitations-and-considerations)
+## GCP workflow
 
-## Overview
+`.github/workflows/gcp-ephemeral-runner.yml` runs these jobs in order:
 
-This POC showcases how to:
-- Set up self-hosted GitHub Actions runners on Azure VMSS
-- Implement secure authentication using OIDC
-- Automatically scale runners based on demand
-- Safely manage runner registration and deregistration
+1. `provision` exchanges the workflow's OIDC token for Google Cloud credentials, creates a one-time GitHub JIT runner configuration, and applies the per-run Terraform root.
+2. `deploy` waits for the VM's unique `run-<run_id>-<attempt>` label and runs the repository's existing runner diagnostics and checkout steps on that VM.
+3. `teardown` runs with `always()` and destroys the per-run VM and JIT secret, removes any unclaimed GitHub runner registration, then removes that run attempt's Terraform state prefix.
 
-## Architecture
+The VM has no external IP. A shared private subnet and Cloud NAT provide outbound access to GitHub and Google APIs. The VM's service account can access only its per-run JIT secret. The runner is a non-root user, and the runner archive is SHA-256 verified before extraction.
 
-The solution consists of the following components:
-- Azure Virtual Machine Scale Set (VMSS)
-- Azure Key Vault for secure secret storage
-- Managed Identity for OIDC authentication
-- GitHub Actions runner installation scripts
-- Runner cleanup and uninstallation scripts
+The per-run Terraform state contains the short-lived JIT config while a run is active. The state bucket is private and the bootstrap configures a one-day object lifecycle as cleanup for abandoned run state; treat the bucket as sensitive.
 
-## Prerequisites
+`.github/workflows/gcp-runner-sweeper.yml` runs every 30 minutes and removes GCP runner VMs, JIT secrets, and stale offline GitHub runner registrations older than four hours. This is a backstop for forced cancellation or teardown failures; cleanup is scheduled rather than instantaneous.
 
-- Azure subscription
-- GitHub repository with admin access
-- Azure CLI installed
-- GitHub Personal Access Token (PAT) 
+## One-time GCP bootstrap
 
-## Installation Process
+The bootstrap root creates:
 
-### 1. Environment Setup
-- Creates the runner root directory (`/opt/actions-runner`)
-- Sets up logging to `/var/log/github-runner-install.log`
-- Configures necessary permissions
+- A private VPC subnet, Cloud Router, and Cloud NAT.
+- A private GCS bucket for per-run Terraform state.
+- A GitHub Workload Identity Pool/provider restricted to this repository and branch.
+- A deployer service account with the permissions required to create/delete runner VMs and short-lived JIT secrets.
+- A separate, minimally privileged service account for the runner VM.
 
-### 2. Dependency Installation
-Installs required packages:
-- `curl` for downloading files
-- `tar` for archive extraction
-- `git` for repository access
-- `jq` for JSON processing
+The bootstrap is intentionally separate because the GitHub OIDC provider and state bucket must exist before GitHub Actions can authenticate and create a runner. Run it once from an operator machine with Google Cloud credentials that can manage project IAM, APIs, networking, and storage. Bootstrap state is local by default; keep its state file secure and backed up.
 
-### 3. Runner Download
-- Downloads the GitHub Actions runner package (version 2.326.0)
-- Extracts the package to the runner directory
+```powershell
+Set-Location infra\gcp\bootstrap
+terraform init
+terraform apply -var="project_id=YOUR_GCP_PROJECT_ID" -var="state_bucket_name=YOUR_GLOBALLY_UNIQUE_BUCKET"
+```
 
-### 4. OIDC Authentication Setup
-- Retrieves the Azure Managed Identity Client ID from Instance Metadata Service (IMDS)
-- Obtains an OIDC token for GitHub authentication using the managed identity
+Defaults bind federation to `Yogesh3052/azure-oidc-vmss-runners-poc` on `main`. For a fork, set `github_repository` and `github_branch` during `terraform apply`. The GCP project must have billing enabled. Cloud NAT and the runner VM incur GCP charges.
 
-### 5. Runner Registration
-- Gets a Personal Access Token (PAT) from Azure Key Vault
-- Uses the PAT to obtain a temporary registration token from GitHub
-- Configures the runner in unattended mode with:
-  - Repository URL (https://github.com/Yogesh3052/azure-oidc-vmss-runners-poc)
-  - Registration token
+After applying, configure these **repository Actions variables** from the Terraform outputs:
 
-### 6. Service Installation
-- Installs the runner as a systemd service
-- Starts the service
+| Variable | Value |
+| --- | --- |
+| `GCP_PROJECT_ID` | `project_id` |
+| `GCP_REGION` | `region` |
+| `GCP_ZONE` | A zone in that region, for example `us-central1-a` |
+| `GCP_STATE_BUCKET` | `state_bucket` |
+| `GCP_NETWORK` | `network_name` |
+| `GCP_SUBNET` | `subnetwork_name` |
+| `GCP_DEPLOYER_SERVICE_ACCOUNT` | `deployer_service_account` |
+| `GCP_RUNNER_SERVICE_ACCOUNT` | `runner_service_account` |
+| `GCP_WIF_PROVIDER` | `workload_identity_provider` |
 
-## Removal Process
+`GCP_WIF_PROVIDER` must be the full provider resource name output by Terraform, not just its ID.
 
-### 1. Service Cleanup
-- Stops the runner service
-- Uninstalls the systemd service
+Create a GitHub App installed in this repository with **Administration: write** and **Actions: read** permissions, then add these repository Actions secrets:
 
-### 2. GitHub Deregistration
-- Retrieves the PAT from Azure Key Vault
-- Identifies the runner by hostname in GitHub's runner list
-- Removes the runner from GitHub's registry
+| Secret | Value |
+| --- | --- |
+| `RUNNER_APP_ID` | The GitHub App ID |
+| `RUNNER_APP_PRIVATE_KEY` | A private key for that App |
 
-### 3. File Cleanup
-- Deletes all runner files from `/opt/actions-runner`
+The GitHub App is used only by the hosted provision job to request the one-time runner config. Do not expose the self-hosted runner to untrusted pull request workflows, and do not print environment variables or credentials in runner jobs.
 
-## Security Features
+Once configured, run **Actions → GCP ephemeral runner deploy → Run workflow** on the allowed branch. Replace the diagnostic steps in that workflow's `deploy` job with the deployment commands for your project.
 
-- OIDC authentication for enhanced security
-- Secure secret management using Azure Key Vault
-- Managed Identity for Azure resource access
-- Automatic cleanup of deregistered runners
+## Terraform layout
 
-## Resource Components
+- `infra/gcp/bootstrap`: one-time WIF, state, IAM, and network setup.
+- `infra/gcp/runner`: per-run VM and temporary JIT secret; state is stored under a prefix containing the GitHub run ID and attempt number.
 
-The POC includes:
-- Network Interface configuration
-- Managed Identity setup
-- Key Vault integration
-- VMSS configuration
-- Load Balancer setup
-
-## Usage
-
-1. Configure Azure resources:
-   - Set up VMSS
-   - Configure Managed Identity
-   - Create Key Vault and store GitHub PAT
-
-2. Update configuration:
-   - Modify repository details in scripts
-   - Adjust VMSS settings as needed
-
-3. Deploy and test:
-   - Deploy VMSS instances
-   - Verify runner registration
-   - Test GitHub Actions workflows
-
-## Limitations and Considerations
-
-- Currently configured for a specific repository
-- Requires manual PAT rotation
-- Scale set limitations apply as per Azure quotas
-
-## Key Components
-
-### Authentication Flow
-- Azure Managed Identity provides OIDC tokens
-- Key Vault stores and provides the GitHub PAT securely
-- IMDS (Instance Metadata Service) provides identity information
-
-### Security Features
-- Uses Azure Managed Identity instead of storing credentials
-- Temporary registration tokens minimize exposure
-- Root directory has strict permissions
-
-### Logging
-- Detailed logs at `/var/log/github-runner-install.log` (installation)
-- Detailed logs at `/var/log/github-runner-uninstall.log` (removal)
-
-### Error Handling
-- Script fails fast with `set -e`
-- Comprehensive error checking for each step
-- Graceful handling of missing components during removal
-
-## Contributing
-
-Feel free to submit issues and enhancement requests!
+The existing `scripts/` and `settting.json` are for the Azure VMSS proof of concept. They are not used by the GCP workflow.
