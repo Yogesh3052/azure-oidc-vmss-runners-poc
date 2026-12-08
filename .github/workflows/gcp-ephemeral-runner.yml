@@ -14,15 +14,15 @@ jobs:
     outputs:
       runner_label: ${{ steps.jit.outputs.runner_label }}
     env:
-      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-      GCP_REGION: ${{ vars.GCP_REGION }}
-      GCP_ZONE: ${{ vars.GCP_ZONE }}
-      GCP_STATE_BUCKET: ${{ vars.GCP_STATE_BUCKET }}
-      GCP_NETWORK: ${{ vars.GCP_NETWORK }}
-      GCP_SUBNET: ${{ vars.GCP_SUBNET }}
-      GCP_RUNNER_SERVICE_ACCOUNT: ${{ vars.GCP_RUNNER_SERVICE_ACCOUNT }}
-      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
-      GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ secrets.GCP_REGION }}
+      GCP_ZONE: ${{ secrets.GCP_ZONE }}
+      GCP_STATE_BUCKET: ${{ secrets.GCP_STATE_BUCKET }}
+      GCP_NETWORK: ${{ secrets.GCP_NETWORK }}
+      GCP_SUBNET: ${{ secrets.GCP_SUBNET }}
+      GCP_RUNNER_SERVICE_ACCOUNT: ${{ secrets.GCP_RUNNER_SERVICE_ACCOUNT }}
+      GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+      GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ secrets.GCP_DEPLOYER_SERVICE_ACCOUNT }}
 
     steps:
       - name: Check out repository
@@ -134,15 +134,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-      GCP_REGION: ${{ vars.GCP_REGION }}
-      GCP_ZONE: ${{ vars.GCP_ZONE }}
-      GCP_STATE_BUCKET: ${{ vars.GCP_STATE_BUCKET }}
-      GCP_NETWORK: ${{ vars.GCP_NETWORK }}
-      GCP_SUBNET: ${{ vars.GCP_SUBNET }}
-      GCP_RUNNER_SERVICE_ACCOUNT: ${{ vars.GCP_RUNNER_SERVICE_ACCOUNT }}
-      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
-      GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ secrets.GCP_REGION }}
+      GCP_ZONE: ${{ secrets.GCP_ZONE }}
+      GCP_STATE_BUCKET: ${{ secrets.GCP_STATE_BUCKET }}
+      GCP_NETWORK: ${{ secrets.GCP_NETWORK }}
+      GCP_SUBNET: ${{ secrets.GCP_SUBNET }}
+      GCP_RUNNER_SERVICE_ACCOUNT: ${{ secrets.GCP_RUNNER_SERVICE_ACCOUNT }}
+      GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+      GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ secrets.GCP_DEPLOYER_SERVICE_ACCOUNT }}
 
     steps:
       - name: Check out repository

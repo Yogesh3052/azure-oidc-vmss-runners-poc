@@ -31,7 +31,8 @@ resource "google_storage_bucket" "terraform_state" {
     }
 
     condition {
-      age = 1
+      age            = 1
+      matches_prefix = ["runner-runs/"]
     }
   }
 
