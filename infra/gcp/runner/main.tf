@@ -1,41 +1,58 @@
 locals {
-  jit_secret_id = "jit-${var.runner_name}"
+  resource_key      = "repo-${var.repository_id}-run-${var.run_id}-attempt-${var.run_attempt}"
+  runner_name       = "gcp-${var.repository_id}-${var.run_id}-${var.run_attempt}"
+  secret_id         = "jit-${local.resource_key}"
+  runner_account_id = "gha-runner-${substr(sha256(local.resource_key), 0, 16)}"
+  resource_labels = {
+    managed_by    = "gha_runner"
+    repository_id = var.repository_id
+    run_id        = var.run_id
+    run_attempt   = var.run_attempt
+    runner_name   = local.runner_name
+    created_at    = var.created_at
+    expires_at    = var.expires_at
+  }
+}
+
+resource "google_service_account" "runner" {
+  account_id   = local.runner_account_id
+  display_name = "Ephemeral GitHub Actions runner ${local.runner_name}"
+  project      = var.project_id
+  description  = "gha_runner|${var.repository_id}|${var.run_id}|${var.run_attempt}"
 }
 
 resource "google_secret_manager_secret" "jit_config" {
-  secret_id = local.jit_secret_id
+  secret_id = local.secret_id
+  project   = var.project_id
 
   replication {
     auto {}
   }
 
-  labels = {
-    managed_by = "gha_runner"
-    run_id     = var.run_id
-  }
-}
-
-resource "google_secret_manager_secret_version" "jit_config" {
-  secret      = google_secret_manager_secret.jit_config.id
-  secret_data = var.jit_config
+  labels = local.resource_labels
 }
 
 resource "google_secret_manager_secret_iam_member" "runner_access" {
+  count     = var.enable_secret_access ? 1 : 0
   secret_id = google_secret_manager_secret.jit_config.id
   role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${var.runner_service_account}"
+  member    = "serviceAccount:${google_service_account.runner.email}"
+}
+
+resource "google_service_account_iam_member" "deployer_can_attach_runner" {
+  service_account_id = google_service_account.runner.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${var.deployer_service_account}"
 }
 
 resource "google_compute_instance" "runner" {
-  name         = var.runner_name
+  count        = var.create_instance ? 1 : 0
+  name         = local.runner_name
   machine_type = "e2-standard-2"
   zone         = var.zone
   tags         = ["github-ephemeral-runner"]
 
-  labels = {
-    managed_by = "gha_runner"
-    run_id     = var.run_id
-  }
+  labels = local.resource_labels
 
   boot_disk {
     initialize_params {
@@ -51,7 +68,7 @@ resource "google_compute_instance" "runner" {
   }
 
   service_account {
-    email  = var.runner_service_account
+    email  = google_service_account.runner.email
     scopes = ["cloud-platform"]
   }
 
@@ -62,8 +79,7 @@ resource "google_compute_instance" "runner" {
   metadata_startup_script = templatefile("${path.module}/startup.sh.tftpl", {
     project_id     = var.project_id
     jit_secret_id  = google_secret_manager_secret.jit_config.secret_id
-    runner_name    = var.runner_name
-    github_repo    = var.github_repository
+    runner_name    = local.runner_name
     runner_version = "2.338.2"
     runner_sha256  = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
   })
@@ -72,7 +88,7 @@ resource "google_compute_instance" "runner" {
   deletion_protection       = false
 
   depends_on = [
-    google_secret_manager_secret_version.jit_config,
     google_secret_manager_secret_iam_member.runner_access,
+    google_service_account_iam_member.deployer_can_attach_runner,
   ]
 }

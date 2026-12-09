@@ -1,0 +1,82 @@
+name: Application CI/CD on an ephemeral GCP runner
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  provision:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/provision-gcp-runner.yml
+    with:
+      organization: ${{ vars.GITHUB_ORGANIZATION }}
+      runner_group_id: ${{ vars.GITHUB_ORG_RUNNER_GROUP_ID }}
+      runner_group_name: ${{ vars.GITHUB_ORG_RUNNER_GROUP_NAME }}
+      max_vm_lifetime_hours: ${{ fromJSON(vars.GCP_RUNNER_MAX_LIFETIME_HOURS || '4') }}
+    secrets:
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ secrets.GCP_REGION }}
+      GCP_ZONE: ${{ secrets.GCP_ZONE }}
+      GCP_STATE_BUCKET: ${{ secrets.GCP_STATE_BUCKET }}
+      GCP_NETWORK: ${{ secrets.GCP_NETWORK }}
+      GCP_SUBNET: ${{ secrets.GCP_SUBNET }}
+      GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+      GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ secrets.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+      RUNNER_APP_ID: ${{ secrets.RUNNER_APP_ID }}
+      RUNNER_APP_PRIVATE_KEY: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
+
+  application-cicd:
+    needs: provision
+    if: needs.provision.result == 'success'
+    runs-on:
+      group: ${{ vars.GITHUB_ORG_RUNNER_GROUP_NAME }}
+      labels:
+        - self-hosted
+        - linux
+        - x64
+        - gcp
+        - ${{ needs.provision.outputs.runner_label }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Check out application repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Run dummy application CI/CD job
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "The application job is running on its unique ephemeral GCP runner."
+          echo "Runner: ${RUNNER_NAME}"
+          echo "Operating system: $(uname -s)"
+          echo "This placeholder can be replaced with repository-specific build, test, and deploy steps."
+
+  teardown:
+    needs:
+      - provision
+      - application-cicd
+    if: always() && needs.provision.result != 'skipped'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/teardown-gcp-runner.yml
+    with:
+      organization: ${{ vars.GITHUB_ORGANIZATION }}
+      max_vm_lifetime_hours: ${{ fromJSON(vars.GCP_RUNNER_MAX_LIFETIME_HOURS || '4') }}
+    secrets:
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ secrets.GCP_REGION }}
+      GCP_ZONE: ${{ secrets.GCP_ZONE }}
+      GCP_STATE_BUCKET: ${{ secrets.GCP_STATE_BUCKET }}
+      GCP_NETWORK: ${{ secrets.GCP_NETWORK }}
+      GCP_SUBNET: ${{ secrets.GCP_SUBNET }}
+      GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+      GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ secrets.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+      RUNNER_APP_ID: ${{ secrets.RUNNER_APP_ID }}
+      RUNNER_APP_PRIVATE_KEY: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}

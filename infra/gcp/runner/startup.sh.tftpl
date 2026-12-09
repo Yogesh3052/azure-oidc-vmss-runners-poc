@@ -26,24 +26,25 @@ access_token="$(curl --fail --silent --show-error \
   'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' \
   | jq -er '.access_token')"
 jit_response="$(mktemp)"
+chmod 600 "$jit_response"
+trap 'rm -f "$jit_response"' EXIT
 curl --fail --silent --show-error \
   --retry 12 --retry-all-errors --retry-delay 5 \
   -H "Authorization: Bearer $${access_token}" \
   "https://secretmanager.googleapis.com/v1/projects/${project_id}/secrets/${jit_secret_id}/versions/latest:access" \
   --output "$jit_response"
-jit_config="$(jq -er '.payload.data' "$jit_response" | base64 --decode)"
-rm -f "$jit_response"
-
 install -d -o actions-runner -g actions-runner -m 700 /run/actions-runner
-printf '%s' "$jit_config" > /run/actions-runner/jit_config
+printf '%s' "$(jq -er '.payload.data' "$jit_response" | base64 --decode)" > /run/actions-runner/jit_config
 chown actions-runner:actions-runner /run/actions-runner/jit_config
 chmod 600 /run/actions-runner/jit_config
-unset jit_config access_token
+unset access_token
+rm -f "$jit_response"
+trap - EXIT
 
 cat > /usr/local/sbin/run-github-jit-runner.sh <<'EOF'
 #!/bin/bash
 set -Eeuo pipefail
-jit_config="$(cat /run/actions-runner/jit_config)"
+jit_config="$(< /run/actions-runner/jit_config)"
 rm -f /run/actions-runner/jit_config
 exec /opt/actions-runner/run.sh --jitconfig "$jit_config"
 EOF
@@ -62,6 +63,8 @@ User=actions-runner
 WorkingDirectory=/opt/actions-runner
 ExecStart=/usr/local/sbin/run-github-jit-runner.sh
 Restart=no
+UMask=0077
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
@@ -70,4 +73,4 @@ EOF
 systemctl daemon-reload
 systemctl enable --now github-jit-runner.service
 
-echo "Ephemeral runner ${runner_name} started for ${github_repo} at $(date -Is)"
+echo "Ephemeral runner ${runner_name} bootstrap completed at $(date -Is)"

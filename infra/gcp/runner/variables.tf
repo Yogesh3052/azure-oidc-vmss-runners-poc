@@ -23,29 +23,44 @@ variable "subnetwork_name" {
   type        = string
 }
 
-variable "runner_service_account" {
-  description = "Service account attached to the runner VM."
+variable "deployer_service_account" {
+  description = "Infrastructure service account used by GitHub Actions."
   type        = string
 }
 
-variable "github_repository" {
-  description = "GitHub repository that owns the runner."
-  type        = string
-}
-
-variable "runner_name" {
-  description = "Unique name for this run's JIT runner."
+variable "repository_id" {
+  description = "Immutable GitHub repository ID associated with this run."
   type        = string
 }
 
 variable "run_id" {
-  description = "GitHub Actions run ID used to tag the instance."
+  description = "GitHub Actions run ID."
   type        = string
 }
 
-variable "jit_config" {
-  description = "One-time GitHub JIT runner configuration; stored in Secret Manager."
+variable "run_attempt" {
+  description = "GitHub Actions run attempt."
   type        = string
-  sensitive   = true
-  default     = ""
+}
+
+variable "create_instance" {
+  description = "Whether the VM should exist. Keep false until the secret payload is installed."
+  type        = bool
+  default     = false
+}
+
+variable "enable_secret_access" {
+  description = "Temporarily grant the VM service account access to its JIT secret during bootstrap."
+  type        = bool
+  default     = true
+}
+
+variable "created_at" {
+  description = "UTC creation time label in YYYYMMDD-HHMMSS format."
+  type        = string
+}
+
+variable "expires_at" {
+  description = "UTC expiration time label in YYYYMMDD-HHMMSS format."
+  type        = string
 }

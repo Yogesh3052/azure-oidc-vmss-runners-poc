@@ -6,19 +6,36 @@ variable "project_id" {
 variable "region" {
   description = "Region for the shared private runner network and state bucket."
   type        = string
-  default     = "us-central1"
 }
 
-variable "github_repository" {
-  description = "GitHub repository allowed to impersonate the deployer service account."
+variable "github_organization_id" {
+  description = "Immutable GitHub organization ID allowed to use this WIF provider."
   type        = string
-  default     = "Yogesh3052/azure-oidc-vmss-runners-poc"
+}
+
+variable "github_repository_ids" {
+  description = "Immutable IDs of approved GitHub repositories."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.github_repository_ids) > 0
+    error_message = "At least one approved GitHub repository ID is required."
+  }
+}
+
+variable "github_workflow_paths" {
+  description = "Approved workflow paths allowed to impersonate the deployer service account."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.github_workflow_paths) > 0
+    error_message = "At least one approved workflow path is required."
+  }
 }
 
 variable "github_branch" {
-  description = "Branch allowed to use the GitHub OIDC provider."
+  description = "Protected branch allowed to use the GitHub OIDC provider."
   type        = string
-  default     = "main"
 }
 
 variable "workload_identity_pool_id" {
@@ -37,12 +54,6 @@ variable "deployer_service_account_id" {
   description = "Service account ID used by GitHub Actions to provision runners."
   type        = string
   default     = "github-runner-deployer"
-}
-
-variable "runner_service_account_id" {
-  description = "Service account ID attached to ephemeral runner VMs."
-  type        = string
-  default     = "github-ephemeral-runner"
 }
 
 variable "state_bucket_name" {
