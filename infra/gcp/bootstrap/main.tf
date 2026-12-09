@@ -185,7 +185,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.ref"                 = "assertion.ref"
   }
 
-  attribute_condition = "assertion.repository_owner_id == '${var.github_organization_id}' && assertion.repository_id in [${join(", ", [for repository_id in var.github_repository_ids : "'${repository_id}'"])}] && assertion.ref == 'refs/heads/${var.github_branch}' && (${join(" || ", [for workflow_path in var.github_workflow_paths : "assertion.workflow_ref.endsWith('/${workflow_path}@refs/heads/${var.github_branch}')"])})"
+  attribute_condition = "assertion.repository_owner_id == '${var.github_repository_owner_id}' && assertion.repository_id in [${join(", ", [for repository_id in var.github_repository_ids : "'${repository_id}'"])}] && assertion.ref == 'refs/heads/${var.github_branch}' && (${join(" || ", [for workflow_path in var.github_workflow_paths : "assertion.workflow_ref.endsWith('/${workflow_path}@refs/heads/${var.github_branch}')"])})"
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"

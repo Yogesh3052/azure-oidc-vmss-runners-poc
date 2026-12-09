@@ -3,18 +3,6 @@ name: Provision GCP ephemeral runner
 on:
   workflow_call:
     inputs:
-      organization:
-        description: GitHub organization that owns the restricted runner group.
-        required: true
-        type: string
-      runner_group_id:
-        description: Existing organization runner group ID restricted to approved repositories and workflows.
-        required: true
-        type: string
-      runner_group_name:
-        description: Expected runner group name; it must match the configured ID.
-        required: true
-        type: string
       max_vm_lifetime_hours:
         description: Runner VM hard lifetime label, in hours.
         required: false
@@ -67,9 +55,6 @@ jobs:
       GCP_SUBNET: ${{ secrets.GCP_SUBNET }}
       GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ secrets.GCP_DEPLOYER_SERVICE_ACCOUNT }}
       GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
-      GITHUB_ORGANIZATION: ${{ inputs.organization }}
-      RUNNER_GROUP_ID: ${{ inputs.runner_group_id }}
-      RUNNER_GROUP_NAME: ${{ inputs.runner_group_name }}
       MAX_VM_LIFETIME_HOURS: ${{ inputs.max_vm_lifetime_hours }}
     steps:
       - name: Check out caller repository
@@ -92,59 +77,13 @@ jobs:
           terraform_version: 1.11.0
           terraform_wrapper: false
 
-      - name: Create organization runner management token
+      - name: Create repository runner management token
         id: app-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
           client-id: ${{ secrets.RUNNER_APP_ID }}
           private-key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
-          owner: ${{ env.GITHUB_ORGANIZATION }}
-          permission-organization-self-hosted-runners: write
-
-      - name: Verify repository- and workflow-restricted runner group
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$RUNNER_GROUP_ID" =~ ^[1-9][0-9]*$ ]] || {
-            echo "runner_group_id must be a positive numeric organization runner group ID" >&2
-            exit 1
-          }
-
-          group="$(curl --fail --silent --show-error \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/orgs/${GITHUB_ORGANIZATION}/actions/runner-groups/${RUNNER_GROUP_ID}")"
-          jq -e \
-            --arg name "$RUNNER_GROUP_NAME" \
-            --arg workflow "$WORKFLOW_REF" \
-            '.name == $name
-              and .visibility == "selected"
-              and .allows_public_repositories == false
-              and .restricted_to_workflows == true
-              and (.selected_workflows | length) == 1
-              and .selected_workflows[0] == $workflow' \
-            <<< "$group" >/dev/null || {
-              echo "The configured runner group must be selected-only, private-repository-only, and restricted to this exact workflow." >&2
-              exit 1
-            }
-
-          repositories="$(curl --fail --silent --show-error \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/orgs/${GITHUB_ORGANIZATION}/actions/runner-groups/${RUNNER_GROUP_ID}/repositories?per_page=100")"
-          jq -e --argjson repository_id "$GITHUB_REPOSITORY_ID" \
-            '.total_count == 1
-              and (.repositories | length) == 1
-              and .repositories[0].id == $repository_id' \
-            <<< "$repositories" >/dev/null || {
-              echo "The configured runner group must be restricted to this repository only." >&2
-              exit 1
-            }
+          permission-administration: write
 
       - name: Create per-run identifiers
         id: identity
@@ -153,10 +92,6 @@ jobs:
           RUN_STARTED_AT: ${{ github.run_started_at }}
         run: |
           set -euo pipefail
-          [[ "$RUNNER_GROUP_ID" =~ ^[1-9][0-9]*$ ]] || {
-            echo "runner_group_id must be a positive numeric organization runner group ID" >&2
-            exit 1
-          }
           [[ "$MAX_VM_LIFETIME_HOURS" =~ ^[1-9][0-9]*$ ]] || {
             echo "max_vm_lifetime_hours must be a positive integer" >&2
             exit 1
@@ -201,7 +136,7 @@ jobs:
             -var="create_instance=false" \
             -var="enable_secret_access=true"
 
-      - name: Generate organization JIT configuration and store it in Secret Manager
+      - name: Generate repository JIT configuration and store it in Secret Manager
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           RUNNER_NAME: ${{ steps.identity.outputs.runner_name }}
@@ -209,23 +144,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RUNNER_GROUP_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
           secret_id="$(terraform -chdir=infra/gcp/runner output -raw jit_secret_id)"
           response_file="$(mktemp)"
           chmod 600 "$response_file"
           trap 'rm -f "$response_file"' EXIT
 
+          # Repository-scoped runners use GitHub's built-in default runner group (ID 1).
           jq -n \
             --arg name "$RUNNER_NAME" \
             --arg label "$RUNNER_LABEL" \
-            --argjson group "$RUNNER_GROUP_ID" \
-            '{name: $name, runner_group_id: $group, labels: ["self-hosted", "linux", "x64", "gcp", $label]}' \
+            '{name: $name, runner_group_id: 1, labels: ["self-hosted", "linux", "x64", "gcp", $label]}' \
             | curl --fail --silent --show-error \
               -X POST \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/orgs/${GITHUB_ORGANIZATION}/actions/runners/generate-jitconfig" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runners/generate-jitconfig" \
               --data-binary @- \
               --output "$response_file"
 
@@ -283,7 +217,7 @@ jobs:
                 -H "Authorization: Bearer ${GH_TOKEN}" \
                 -H "Accept: application/vnd.github+json" \
                 -H "X-GitHub-Api-Version: 2022-11-28" \
-                "https://api.github.com/orgs/${GITHUB_ORGANIZATION}/actions/runners?per_page=100&page=${page}")"
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runners?per_page=100&page=${page}")"
               runner_status="$(jq -r --arg name "$RUNNER_NAME" \
                 '.runners[] | select(.name == $name) | .status' <<< "$response" | head -n 1)"
               if [ "$runner_status" = "online" ]; then

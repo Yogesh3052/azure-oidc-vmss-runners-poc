@@ -28,7 +28,6 @@ jobs:
       GCP_SUBNET: ${{ secrets.GCP_SUBNET }}
       GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ secrets.GCP_DEPLOYER_SERVICE_ACCOUNT }}
       GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
-      GITHUB_ORGANIZATION: ${{ vars.GITHUB_ORGANIZATION }}
       GRACE_PERIOD_MINUTES: ${{ vars.GCP_RUNNER_CLEANUP_GRACE_MINUTES }}
       MAX_VM_LIFETIME_HOURS: ${{ vars.GCP_RUNNER_MAX_LIFETIME_HOURS }}
     steps:
@@ -52,14 +51,13 @@ jobs:
           terraform_version: 1.11.0
           terraform_wrapper: false
 
-      - name: Create organization cleanup token
+      - name: Create repository cleanup token
         id: app-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
           client-id: ${{ secrets.RUNNER_APP_ID }}
           private-key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
-          owner: ${{ env.GITHUB_ORGANIZATION }}
-          permission-organization-self-hosted-runners: write
+          permission-administration: write
           permission-actions: read
           permission-contents: read
           permission-metadata: read

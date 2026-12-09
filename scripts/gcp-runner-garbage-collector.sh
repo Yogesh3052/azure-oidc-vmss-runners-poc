@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-: "${GITHUB_ORGANIZATION:?GITHUB_ORGANIZATION is required}"
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+: "${GITHUB_REPOSITORY_ID:?GITHUB_REPOSITORY_ID is required}"
 : "${GH_TOKEN:?GH_TOKEN is required}"
 : "${GCP_PROJECT_ID:?GCP_PROJECT_ID is required}"
 : "${GCP_REGION:?GCP_REGION is required}"
@@ -14,6 +15,14 @@ set -Eeuo pipefail
 GRACE_PERIOD_MINUTES="${GRACE_PERIOD_MINUTES:-60}"
 MAX_VM_LIFETIME_HOURS="${MAX_VM_LIFETIME_HOURS:-4}"
 
+[[ "$GITHUB_REPOSITORY_ID" =~ ^[0-9]+$ ]] || {
+  echo "GITHUB_REPOSITORY_ID must be numeric." >&2
+  exit 1
+}
+[[ "$GITHUB_REPOSITORY" =~ ^[^/]+/[^/]+$ ]] || {
+  echo "GITHUB_REPOSITORY must be in owner/repository form." >&2
+  exit 1
+}
 [[ "$GRACE_PERIOD_MINUTES" =~ ^[1-9][0-9]*$ ]] || {
   echo "GRACE_PERIOD_MINUTES must be a positive integer." >&2
   exit 1
@@ -32,35 +41,14 @@ declare -A RUN_STARTED_AT
 declare -A DESTROY_FAILED
 declare -A DESTROY_SUCCEEDED
 
-repo_file="$(mktemp)"
 state_file="$(mktemp)"
 vm_file="$(mktemp)"
 secret_file="$(mktemp)"
 service_account_file="$(mktemp)"
-trap 'rm -f "$repo_file" "$state_file" "$vm_file" "$secret_file" "$service_account_file"' EXIT
-chmod 600 "$repo_file" "$state_file" "$vm_file" "$secret_file" "$service_account_file"
+trap 'rm -f "$state_file" "$vm_file" "$secret_file" "$service_account_file"' EXIT
+chmod 600 "$state_file" "$vm_file" "$secret_file" "$service_account_file"
 
-echo "Loading organization repository IDs for run-status checks."
-page=1
-while [ "$page" -le 100 ]; do
-  if ! response="$(curl --fail --silent --show-error \
-    -H "Authorization: Bearer ${GH_TOKEN}" \
-    -H "Accept: application/vnd.github+json" \
-    -H "X-GitHub-Api-Version: 2022-11-28" \
-    "https://api.github.com/orgs/${GITHUB_ORGANIZATION}/repos?type=all&per_page=100&page=${page}")"; then
-    echo "Could not list organization repositories; deferring cleanup." >&2
-    exit 1
-  fi
-  jq -r '.[] | [.id, .full_name] | @tsv' <<< "$response" >> "$repo_file"
-  count="$(jq -r 'length' <<< "$response")"
-  [ "$count" -eq 100 ] || break
-  page=$((page + 1))
-done
-
-while IFS=$'\t' read -r repository_id repository_name; do
-  [ -n "$repository_id" ] || continue
-  REPOSITORY_NAME["$repository_id"]="$repository_name"
-done < "$repo_file"
+REPOSITORY_NAME["$GITHUB_REPOSITORY_ID"]="$GITHUB_REPOSITORY"
 
 get_run_state() {
   local repository_id="$1"
@@ -77,7 +65,7 @@ get_run_state() {
 
   repository_name="${REPOSITORY_NAME[$repository_id]-}"
   if [ -z "$repository_name" ]; then
-    echo "Deferring ${key}: repository ID is not in the organization's accessible repository list."
+    echo "Deferring ${key}: repository ID does not match this repository."
     return
   fi
 
@@ -257,6 +245,7 @@ while IFS= read -r state_uri; do
     echo "Ignoring state path with invalid run identifiers: ${object_path}"
     continue
   }
+  [ "$repository_id" = "$GITHUB_REPOSITORY_ID" ] || continue
 
   key="$(run_resource_key "$repository_id" "$run_id" "$run_attempt")"
   STATE_PREFIX["$key"]="runner-runs/${repository_id}/${run_id}/${run_attempt}"
@@ -292,6 +281,7 @@ fi
 
 while IFS=$'\t' read -r repository_id run_id run_attempt instance zone creation_timestamp; do
   [ -n "$repository_id" ] || continue
+  [ "$repository_id" = "$GITHUB_REPOSITORY_ID" ] || continue
   key="$(run_resource_key "$repository_id" "$run_id" "$run_attempt")"
   get_run_state "$repository_id" "$run_id" "$run_attempt"
   if [ -n "${DESTROY_FAILED[$key]+x}" ]; then
@@ -325,6 +315,7 @@ done < "$vm_file"
 
 while IFS=$'\t' read -r repository_id run_id run_attempt secret_id; do
   [ -n "$repository_id" ] || continue
+  [ "$repository_id" = "$GITHUB_REPOSITORY_ID" ] || continue
   key="$(run_resource_key "$repository_id" "$run_id" "$run_attempt")"
   get_run_state "$repository_id" "$run_id" "$run_attempt"
   if [ -n "${DESTROY_FAILED[$key]+x}" ] || [ "${RUN_STATE[$key]-unknown}" != "completed" ] \
@@ -344,6 +335,7 @@ done < "$secret_file"
 
 while IFS=$'\t' read -r repository_id run_id run_attempt service_account; do
   [ -n "$repository_id" ] || continue
+  [ "$repository_id" = "$GITHUB_REPOSITORY_ID" ] || continue
   key="$(run_resource_key "$repository_id" "$run_id" "$run_attempt")"
   get_run_state "$repository_id" "$run_id" "$run_attempt"
   if [ -n "${DESTROY_FAILED[$key]+x}" ] || [ "${RUN_STATE[$key]-unknown}" != "completed" ] \
@@ -361,14 +353,14 @@ while IFS=$'\t' read -r repository_id run_id run_attempt service_account; do
   fi
 done < "$service_account_file"
 
-echo "Reconciling stale offline organization runner registrations."
+echo "Reconciling stale offline repository runner registrations."
 page=1
 while [ "$page" -le 100 ]; do
   response="$(curl --fail --silent --show-error \
     -H "Authorization: Bearer ${GH_TOKEN}" \
     -H "Accept: application/vnd.github+json" \
     -H "X-GitHub-Api-Version: 2022-11-28" \
-    "https://api.github.com/orgs/${GITHUB_ORGANIZATION}/actions/runners?per_page=100&page=${page}")"
+    "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runners?per_page=100&page=${page}")"
   while IFS=$'\t' read -r runner_id runner_name runner_status runner_busy; do
     [[ "$runner_name" =~ ^gcp-([0-9]+)-([0-9]+)-([0-9]+)$ ]] || continue
     repository_id="${BASH_REMATCH[1]}"
@@ -387,8 +379,8 @@ while [ "$page" -le 100 ]; do
       -H "Authorization: Bearer ${GH_TOKEN}" \
       -H "Accept: application/vnd.github+json" \
       -H "X-GitHub-Api-Version: 2022-11-28" \
-      "https://api.github.com/orgs/${GITHUB_ORGANIZATION}/actions/runners/${runner_id}"
-    echo "Removed stale offline organization runner ${runner_name}."
+      "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runners/${runner_id}"
+    echo "Removed stale offline repository runner ${runner_name}."
   done < <(jq -r '.runners[] | [.id, .name, .status, (.busy | tostring)] | @tsv' <<< "$response")
 
   count="$(jq -r '.runners | length' <<< "$response")"

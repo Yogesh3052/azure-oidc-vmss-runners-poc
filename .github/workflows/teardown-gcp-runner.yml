@@ -3,10 +3,6 @@ name: Teardown GCP ephemeral runner
 on:
   workflow_call:
     inputs:
-      organization:
-        description: GitHub organization that owns the runner registration.
-        required: true
-        type: string
       max_vm_lifetime_hours:
         description: Runner VM hard lifetime input used to reconstruct run labels.
         required: false
@@ -53,7 +49,6 @@ jobs:
       GCP_SUBNET: ${{ secrets.GCP_SUBNET }}
       GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ secrets.GCP_DEPLOYER_SERVICE_ACCOUNT }}
       GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
-      GITHUB_ORGANIZATION: ${{ inputs.organization }}
       MAX_VM_LIFETIME_HOURS: ${{ inputs.max_vm_lifetime_hours }}
     steps:
       - name: Check out caller repository
@@ -116,17 +111,16 @@ jobs:
             "gs://${GCP_STATE_BUCKET}/${state_prefix}/destroyed"
           rm -f "$marker_file"
 
-      - name: Create organization runner management token
+      - name: Create repository runner management token
         id: app-token
         if: always()
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
           client-id: ${{ secrets.RUNNER_APP_ID }}
           private-key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
-          owner: ${{ env.GITHUB_ORGANIZATION }}
-          permission-organization-self-hosted-runners: write
+          permission-administration: write
 
-      - name: Remove this run's organization runner registration
+      - name: Remove this run's repository runner registration
         if: always() && steps.app-token.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -140,7 +134,7 @@ jobs:
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/orgs/${GITHUB_ORGANIZATION}/actions/runners?per_page=100&page=${page}")"
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runners?per_page=100&page=${page}")"
             runner_id="$(jq -r --arg name "$RUNNER_NAME" \
               '.runners[] | select(.name == $name) | .id' <<< "$response" | head -n 1)"
             if [ -n "$runner_id" ]; then
@@ -149,12 +143,12 @@ jobs:
                 -H "Authorization: Bearer ${GH_TOKEN}" \
                 -H "Accept: application/vnd.github+json" \
                 -H "X-GitHub-Api-Version: 2022-11-28" \
-                "https://api.github.com/orgs/${GITHUB_ORGANIZATION}/actions/runners/${runner_id}"
-              echo "Removed organization runner registration ${RUNNER_NAME}."
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runners/${runner_id}"
+              echo "Removed repository runner registration ${RUNNER_NAME}."
               exit 0
             fi
             count="$(jq -r '.runners | length' <<< "$response")"
             [ "$count" -eq 100 ] || break
             page=$((page + 1))
           done
-          echo "No remaining organization runner registration for ${RUNNER_NAME}."
+          echo "No remaining repository runner registration for ${RUNNER_NAME}."

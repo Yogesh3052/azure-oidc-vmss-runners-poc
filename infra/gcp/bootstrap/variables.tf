@@ -8,8 +8,8 @@ variable "region" {
   type        = string
 }
 
-variable "github_organization_id" {
-  description = "Immutable GitHub organization ID allowed to use this WIF provider."
+variable "github_repository_owner_id" {
+  description = "Immutable GitHub account ID (personal account or organization) allowed to use this WIF provider."
   type        = string
 }
 

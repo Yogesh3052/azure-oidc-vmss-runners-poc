@@ -14,9 +14,6 @@ jobs:
       id-token: write
     uses: ./.github/workflows/provision-gcp-runner.yml
     with:
-      organization: ${{ vars.GITHUB_ORGANIZATION }}
-      runner_group_id: ${{ vars.GITHUB_ORG_RUNNER_GROUP_ID }}
-      runner_group_name: ${{ vars.GITHUB_ORG_RUNNER_GROUP_NAME }}
       max_vm_lifetime_hours: ${{ fromJSON(vars.GCP_RUNNER_MAX_LIFETIME_HOURS || '4') }}
     secrets:
       GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
@@ -34,7 +31,6 @@ jobs:
     needs: provision
     if: needs.provision.result == 'success'
     runs-on:
-      group: ${{ vars.GITHUB_ORG_RUNNER_GROUP_NAME }}
       labels:
         - self-hosted
         - linux
@@ -67,7 +63,6 @@ jobs:
       id-token: write
     uses: ./.github/workflows/teardown-gcp-runner.yml
     with:
-      organization: ${{ vars.GITHUB_ORGANIZATION }}
       max_vm_lifetime_hours: ${{ fromJSON(vars.GCP_RUNNER_MAX_LIFETIME_HOURS || '4') }}
     secrets:
       GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
