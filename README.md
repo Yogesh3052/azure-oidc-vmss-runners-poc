@@ -6,12 +6,10 @@ This repository contains an Azure VMSS proof of concept and a reusable GCP ephem
 ![Ephemeral GitHub Actions runner on GCP system design](<Ephemeral GitHub Actions Runner on GCP diagram.svg>)
 
 ## Launch highlight
+https://github.com/user-attachments/assets/2267393b-1bc8-4bb4-884e-ca4600890f7f
 
-<video controls width="100%">
-  <source src="brag.mp4" type="video/mp4">
-</video>
 
-[Watch or download the launch video](brag-output/brag.mp4).
+
 
 ## Workflow architecture
 
