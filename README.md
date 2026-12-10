@@ -9,7 +9,6 @@ This repository contains an Azure VMSS proof of concept and a reusable GCP ephem
 
 <video controls width="100%">
   <source src="brag.mp4" type="video/mp4">
-  Your browser does not support embedded video.
 </video>
 
 [Watch or download the launch video](brag-output/brag.mp4).
