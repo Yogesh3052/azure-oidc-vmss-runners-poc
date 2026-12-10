@@ -2,6 +2,18 @@
 
 This repository contains an Azure VMSS proof of concept and a reusable GCP ephemeral-runner implementation for a GitHub repository under either a personal account or an organization. The GCP path uses GitHub OIDC Workload Identity Federation and a repository-scoped GitHub App installation token; it does not use service-account JSON keys or personal access tokens.
 
+## System design
+![Ephemeral GitHub Actions runner on GCP system design](<Ephemeral GitHub Actions Runner on GCP diagram.svg>)
+
+## Launch highlight
+
+<video controls width="100%">
+  <source src="brag.mp4" type="video/mp4">
+  Your browser does not support embedded video.
+</video>
+
+[Watch or download the launch video](brag-output/brag.mp4).
+
 ## Workflow architecture
 
 The lifecycle is split at the **workflow** level:
