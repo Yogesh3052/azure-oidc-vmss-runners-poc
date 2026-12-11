@@ -55,7 +55,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
-          client-id: ${{ secrets.RUNNER_APP_ID }}
+          app-id: ${{ secrets.RUNNER_APP_ID }}
           private-key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
           permission-administration: write
           permission-actions: read
