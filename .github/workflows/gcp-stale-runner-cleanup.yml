@@ -59,8 +59,7 @@ jobs:
           private-key: ${{ secrets.RUNNER_APP_PRIVATE_KEY }}
           permission-administration: write
           permission-actions: read
-          permission-contents: read
-          permission-metadata: read
+          
 
       - name: Reconcile inactive run resources
         env:
